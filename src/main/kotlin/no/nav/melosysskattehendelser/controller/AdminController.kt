@@ -26,6 +26,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
 
 private val log = KotlinLogging.logger { }
+private val IDENT = Regex("\\d{11}")
 
 @RestController
 @Protected
@@ -114,10 +115,10 @@ class AdminController(
         ]
     )
     fun getPerson(
-        @Parameter(description = "Intern person-ID")
-        @PathVariable id: Long
-    ): ResponseEntity<Map<String, Any?>> {
-        val person = personRepository.findPersonById(id) ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+        @Parameter(description = "Intern person-ID, eller fødselsnummer/d-nummer (11 siffer)")
+        @PathVariable id: String
+    ): ResponseEntity<Any> {
+        val person = finnPerson(id) ?: return personIkkeFunnet(id)
         return ResponseEntity(person.toMap(), HttpStatus.OK)
     }
 
@@ -152,21 +153,21 @@ class AdminController(
         ]
     )
     fun hentPensjonsgivendeInntekt(
-        @Parameter(description = "Intern person-ID")
-        @PathVariable id: Long,
+        @Parameter(description = "Intern person-ID, eller fødselsnummer/d-nummer (11 siffer)")
+        @PathVariable id: String,
         @Parameter(description = "Inntektsåret, for eksempel 2025")
         @RequestParam inntektsaar: String
     ): ResponseEntity<Any> {
         if (!inntektsaar.matches(Regex("\\d{4}"))) {
             return ResponseEntity.badRequest().body("inntektsaar må være et årstall")
         }
-        val person = personRepository.findPersonById(id) ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+        val person = finnPerson(id) ?: return personIkkeFunnet(id)
 
         val svar = sigrunOppslag.hentUtenomCache(person.ident, inntektsaar)
-        log.info { "Slo opp pensjonsgivende inntekt for person $id, inntektsår $inntektsaar: funnet=${!svar.slettet}" }
+        log.info { "Slo opp pensjonsgivende inntekt for person ${person.id}, inntektsår $inntektsaar: funnet=${!svar.slettet}" }
         return ResponseEntity.ok(
             PensjonsgivendeInntektOppslag(
-                personId = id,
+                personId = person.id,
                 inntektsaar = inntektsaar,
                 funnet = !svar.slettet,
                 ordninger = svar.pensjonsgivendeInntekt,
@@ -204,23 +205,36 @@ class AdminController(
         ]
     )
     fun lagKafkaMeldingForPerson(
-        @Parameter(description = "Intern person-ID")
-        @PathVariable id: Long,
+        @Parameter(description = "Intern person-ID, eller fødselsnummer/d-nummer (11 siffer)")
+        @PathVariable id: String,
         @Parameter(description = "Inntektsåret hendelsen gjelder, for eksempel 2025")
         @RequestParam gjelderPeriode: String,
         @Parameter(description = "Hendelsetypen i meldingen")
         @RequestParam(defaultValue = "ny") hendelsetype: String
-    ): ResponseEntity<String> {
+    ): ResponseEntity<Any> {
         val år = gjelderPeriode.takeIf { it.matches(Regex("\\d{4}")) }?.toInt()
             ?: return ResponseEntity.badRequest().body("gjelderPeriode må være et årstall")
-        val person = personRepository.findPersonById(id) ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+        val person = finnPerson(id) ?: return personIkkeFunnet(id)
         if (!person.harTreffIPeriode(år)) {
-            return ResponseEntity.badRequest().body("Person $id har ingen periode i $år")
+            return ResponseEntity.badRequest().body("Person ${person.id} har ingen periode i $år")
         }
 
-        log.info { "Publiserer melding til kafka for person $id, gjelderPeriode $gjelderPeriode, hendelsetype $hendelsetype" }
+        log.info { "Publiserer melding til kafka for person ${person.id}, gjelderPeriode $gjelderPeriode, hendelsetype $hendelsetype" }
         skattehendelserProducer.publiserMelding(MelosysSkatteHendelse(gjelderPeriode, person.ident, hendelsetype), person.id)
-        return ResponseEntity.ok("Melding publisert for person $id, gjelderPeriode $gjelderPeriode")
+        return ResponseEntity.ok("Melding publisert for person ${person.id}, gjelderPeriode $gjelderPeriode")
+    }
+
+    private fun finnPerson(id: String): Person? =
+        if (id.matches(IDENT)) personRepository.findPersonByIdent(id)
+        else id.toLongOrNull()?.let { personRepository.findPersonById(it) }
+
+    private fun personIkkeFunnet(id: String): ResponseEntity<Any> {
+        val melding = when {
+            id.matches(IDENT) -> "Fant ingen person med dette fødselsnummeret/d-nummeret"
+            id.toLongOrNull() != null -> "Fant ingen person med intern person-ID $id"
+            else -> "Ugyldig id: bruk intern person-ID eller fødselsnummer/d-nummer (11 siffer)"
+        }
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(melding)
     }
 
     fun Person.toMap(): Map<String, Any?> = linkedMapOf(
