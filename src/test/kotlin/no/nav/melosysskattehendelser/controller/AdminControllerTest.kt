@@ -27,6 +27,9 @@ import org.springframework.http.HttpStatus
 import java.time.Duration
 import java.time.LocalDate
 
+private const val FØDSELSNUMMER_TEKST =
+    "Fant ingen person. Id-en ser ut som et fødselsnummer, men endepunktet tar intern person-ID."
+
 class AdminControllerTest {
     private val jobConfirmationService = mockk<JobConfirmationService>(relaxed = true)
     private val personRepository = mockk<PersonRepository>()
@@ -185,7 +188,43 @@ class AdminControllerTest {
 
 
         respons.statusCode shouldBe HttpStatus.NOT_FOUND
+        respons.body shouldBe "Fant ingen person med intern person-ID 7"
         skattehendelserProducer.hendelser.shouldBeEmpty()
+    }
+
+    @Test
+    fun `fødselsnummer brukt som id gir 404 som forklarer det uten å gjenta fødselsnummeret`() {
+        every { personRepository.findPersonById(12345678901) } returns null
+
+
+        val respons = controller.getPerson(12345678901)
+
+
+        respons.statusCode shouldBe HttpStatus.NOT_FOUND
+        respons.body shouldBe FØDSELSNUMMER_TEKST
+    }
+
+    @Test
+    fun `fødselsnummer med ledende null gjentas ikke i 404-svaret`() {
+        every { personRepository.findPersonById(1019012345) } returns null
+
+
+        val respons = controller.hentPensjonsgivendeInntekt(1019012345, "2025")
+
+
+        respons.statusCode shouldBe HttpStatus.NOT_FOUND
+        respons.body shouldBe FØDSELSNUMMER_TEKST
+    }
+
+    @Test
+    fun `negativ id gir vanlig 404-tekst`() {
+        every { personRepository.findPersonById(-1234567890) } returns null
+
+
+        val respons = controller.lagKafkaMeldingForPerson(-1234567890, "2025", "ny")
+
+
+        respons.body shouldBe "Fant ingen person med intern person-ID -1234567890"
     }
 
     @Test

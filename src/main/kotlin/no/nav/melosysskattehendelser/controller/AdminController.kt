@@ -116,8 +116,8 @@ class AdminController(
     fun getPerson(
         @Parameter(description = "Intern person-ID")
         @PathVariable id: Long
-    ): ResponseEntity<Map<String, Any?>> {
-        val person = personRepository.findPersonById(id) ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+    ): ResponseEntity<Any> {
+        val person = personRepository.findPersonById(id) ?: return ResponseEntity.status(HttpStatus.NOT_FOUND).body(personIkkeFunnetTekst(id))
         return ResponseEntity(person.toMap(), HttpStatus.OK)
     }
 
@@ -160,7 +160,7 @@ class AdminController(
         if (!inntektsaar.matches(Regex("\\d{4}"))) {
             return ResponseEntity.badRequest().body("inntektsaar må være et årstall")
         }
-        val person = personRepository.findPersonById(id) ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+        val person = personRepository.findPersonById(id) ?: return ResponseEntity.status(HttpStatus.NOT_FOUND).body(personIkkeFunnetTekst(id))
 
         val svar = sigrunOppslag.hentUtenomCache(person.ident, inntektsaar)
         log.info { "Slo opp pensjonsgivende inntekt for person $id, inntektsår $inntektsaar: funnet=${!svar.slettet}" }
@@ -213,7 +213,7 @@ class AdminController(
     ): ResponseEntity<String> {
         val år = gjelderPeriode.takeIf { it.matches(Regex("\\d{4}")) }?.toInt()
             ?: return ResponseEntity.badRequest().body("gjelderPeriode må være et årstall")
-        val person = personRepository.findPersonById(id) ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+        val person = personRepository.findPersonById(id) ?: return ResponseEntity.status(HttpStatus.NOT_FOUND).body(personIkkeFunnetTekst(id))
         if (!person.harTreffIPeriode(år)) {
             return ResponseEntity.badRequest().body("Person $id har ingen periode i $år")
         }
@@ -222,6 +222,17 @@ class AdminController(
         skattehendelserProducer.publiserMelding(MelosysSkatteHendelse(gjelderPeriode, person.ident, hendelsetype), person.id)
         return ResponseEntity.ok("Melding publisert for person $id, gjelderPeriode $gjelderPeriode")
     }
+
+    /**
+     * Interne person-ID-er er langt under 10 siffer. En id på 10–11 siffer er trolig et fødselsnummer
+     * (10 når et ledende 0 forsvant i Long), og gjentas ikke i svaret.
+     */
+    private fun personIkkeFunnetTekst(id: Long): String =
+        if (id >= 1_000_000_000) {
+            "Fant ingen person. Id-en ser ut som et fødselsnummer, men endepunktet tar intern person-ID."
+        } else {
+            "Fant ingen person med intern person-ID $id"
+        }
 
     fun Person.toMap(): Map<String, Any?> = linkedMapOf(
         "id" to this.id,
