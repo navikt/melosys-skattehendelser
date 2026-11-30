@@ -26,6 +26,6 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           blackout-periods: 'Sat,Sun,Dec 24-Jan 2'
-          semver-filter: 'patch,minor'
+          semver-filter: 'patch,minor,major'
           merge-method: 'squash'
           auto-approve: 'true'
