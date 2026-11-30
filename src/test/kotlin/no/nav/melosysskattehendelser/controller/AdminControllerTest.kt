@@ -53,7 +53,7 @@ class AdminControllerTest {
         every { personRepository.findPersonById(7) } returns personMedPeriode2025()
 
 
-        val respons = controller.lagKafkaMeldingForPerson("7", "2025", "ny")
+        val respons = controller.lagKafkaMeldingForPerson(7, "2025", "ny")
 
 
         respons.statusCode shouldBe HttpStatus.OK
@@ -83,7 +83,7 @@ class AdminControllerTest {
         )
 
 
-        val respons = controller.hentPensjonsgivendeInntekt("7", "2025")
+        val respons = controller.hentPensjonsgivendeInntekt(7, "2025")
 
 
         respons.statusCode shouldBe HttpStatus.OK
@@ -104,7 +104,7 @@ class AdminControllerTest {
         cache.put(nøkkel, "gammelt svar")
 
 
-        controller.hentPensjonsgivendeInntekt("7", "2025")
+        controller.hentPensjonsgivendeInntekt(7, "2025")
 
 
         cacheVedKall.shouldBeNull()
@@ -119,7 +119,7 @@ class AdminControllerTest {
         )
 
 
-        controller.hentPensjonsgivendeInntekt("7", "2024")
+        controller.hentPensjonsgivendeInntekt(7, "2024")
 
 
         verify { pensjonsgivendeInntektConsumer.hentUtenCache(PensjonsgivendeInntektRequest("2024", "12345678901"), tidsfrist) }
@@ -134,7 +134,7 @@ class AdminControllerTest {
 
 
         LoggingTestUtils.withLogCapture { logg ->
-            controller.hentPensjonsgivendeInntekt("7", "2025")
+            controller.hentPensjonsgivendeInntekt(7, "2025")
 
             logg.map { it.formattedMessage }.filter { it.contains("pensjonsgivende inntekt for person 7") }.shouldHaveSize(1)
             logg.forEach { it.formattedMessage shouldNotContain "12345678901" }
@@ -149,7 +149,7 @@ class AdminControllerTest {
         )
 
 
-        val respons = controller.hentPensjonsgivendeInntekt("7", "2025")
+        val respons = controller.hentPensjonsgivendeInntekt(7, "2025")
 
 
         respons.body shouldBe PensjonsgivendeInntektOppslag(7, "2025", funnet = false, ordninger = emptyList())
@@ -160,7 +160,7 @@ class AdminControllerTest {
         every { personRepository.findPersonById(7) } returns null
 
 
-        val respons = controller.hentPensjonsgivendeInntekt("7", "2025")
+        val respons = controller.hentPensjonsgivendeInntekt(7, "2025")
 
 
         respons.statusCode shouldBe HttpStatus.NOT_FOUND
@@ -169,7 +169,7 @@ class AdminControllerTest {
 
     @Test
     fun `oppslag med ugyldig inntektsår gir 400`() {
-        val respons = controller.hentPensjonsgivendeInntekt("7", "25")
+        val respons = controller.hentPensjonsgivendeInntekt(7, "25")
 
 
         respons.statusCode shouldBe HttpStatus.BAD_REQUEST
@@ -181,72 +181,24 @@ class AdminControllerTest {
         every { personRepository.findPersonById(7) } returns null
 
 
-        val respons = controller.lagKafkaMeldingForPerson("7", "2025", "ny")
-
-
-        respons.statusCode shouldBe HttpStatus.NOT_FOUND
-        skattehendelserProducer.hendelser.shouldBeEmpty()
-    }
-
-    @Test
-    fun `publiserer melding når personen er oppgitt med fødselsnummer`() {
-        every { personRepository.findPersonByIdent("12345678901") } returns personMedPeriode2025()
-
-
-        val respons = controller.lagKafkaMeldingForPerson("12345678901", "2025", "ny")
-
-
-        respons.statusCode shouldBe HttpStatus.OK
-        respons.body shouldBe "Melding publisert for person 7, gjelderPeriode 2025"
-        skattehendelserProducer.personIder.single() shouldBe 7L
-    }
-
-    @Test
-    fun `henter person med fødselsnummer`() {
-        every { personRepository.findPersonByIdent("12345678901") } returns personMedPeriode2025()
-
-
-        val respons = controller.getPerson("12345678901")
-
-
-        respons.statusCode shouldBe HttpStatus.OK
-        (respons.body as Map<*, *>)["id"] shouldBe 7L
-    }
-
-    @Test
-    fun `ukjent fødselsnummer gir 404 med forklaring uten fødselsnummeret`() {
-        every { personRepository.findPersonByIdent("12345678901") } returns null
-
-
-        val respons = controller.lagKafkaMeldingForPerson("12345678901", "2025", "ny")
-
-
-        respons.statusCode shouldBe HttpStatus.NOT_FOUND
-        respons.body shouldBe "Fant ingen person med dette fødselsnummeret/d-nummeret"
-        verify(exactly = 0) { personRepository.findPersonById(any()) }
-        skattehendelserProducer.hendelser.shouldBeEmpty()
-    }
-
-    @Test
-    fun `ukjent intern person-ID gir 404 med forklaring`() {
-        every { personRepository.findPersonById(7) } returns null
-
-
-        val respons = controller.getPerson("7")
+        val respons = controller.lagKafkaMeldingForPerson(7, "2025", "ny")
 
 
         respons.statusCode shouldBe HttpStatus.NOT_FOUND
         respons.body shouldBe "Fant ingen person med intern person-ID 7"
+        skattehendelserProducer.hendelser.shouldBeEmpty()
     }
 
     @Test
-    fun `id som verken er tall eller fødselsnummer gir 404 med forklaring`() {
-        val respons = controller.hentPensjonsgivendeInntekt("abc", "2025")
+    fun `fødselsnummer brukt som id gir 404 som forklarer det uten å gjenta fødselsnummeret`() {
+        every { personRepository.findPersonById(12345678901) } returns null
+
+
+        val respons = controller.getPerson(12345678901)
 
 
         respons.statusCode shouldBe HttpStatus.NOT_FOUND
-        respons.body shouldBe "Ugyldig id: bruk intern person-ID eller fødselsnummer/d-nummer (11 siffer)"
-        verify(exactly = 0) { pensjonsgivendeInntektConsumer.hentUtenCache(any(), any()) }
+        respons.body shouldBe "Fant ingen person. Id-en har 11 siffer og ser ut som et fødselsnummer, men endepunktet tar intern person-ID."
     }
 
     @Test
@@ -254,7 +206,7 @@ class AdminControllerTest {
         every { personRepository.findPersonById(7) } returns personMedPeriode2025()
 
 
-        val respons = controller.lagKafkaMeldingForPerson("7", "2024", "ny")
+        val respons = controller.lagKafkaMeldingForPerson(7, "2024", "ny")
 
 
         respons.statusCode shouldBe HttpStatus.BAD_REQUEST
@@ -264,7 +216,7 @@ class AdminControllerTest {
 
     @Test
     fun `gjelderPeriode som ikke er et årstall gir 400`() {
-        val respons = controller.lagKafkaMeldingForPerson("7", "25", "ny")
+        val respons = controller.lagKafkaMeldingForPerson(7, "25", "ny")
 
 
         respons.statusCode shouldBe HttpStatus.BAD_REQUEST
